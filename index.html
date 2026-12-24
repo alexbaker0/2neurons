@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Two Neurons: riding a bicycle</title>
+<meta name="description" content="Watch a two-neuron network ride a simulated bicycle, and watch those two neurons learn how.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='9' cy='16' r='7' fill='%233fd6c6'/%3E%3Ccircle cx='23' cy='16' r='7' fill='%23f4b350'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg:#06080d; --panel:#0c111b; --edge:#1a2331; --ink:#e8eef7; --dim:#8695a8; --faint:#5b6a7e;
+    --accent:#f4b350; --cyan:#3fd6c6; --violet:#9b8cff; --good:#5ee08a; --bad:#ff5d6c;
+    --mono:ui-monospace,"SF Mono","Cascadia Mono","Roboto Mono",Menlo,Consolas,monospace;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+         padding:clamp(10px,2.5vw,28px); display:flex; justify-content:center; }
+  .frame { width:100%; max-width:1180px; display:grid; grid-template-columns:minmax(0,1fr) 320px; gap:18px; }
+  @media (max-width:860px) { .frame { grid-template-columns:minmax(0,1fr); } }
+  header { grid-column:1/-1; border-bottom:1px solid var(--edge); padding-bottom:12px; }
+  h1 { margin:0 0 4px; font:600 clamp(15px,2.4vw,20px) var(--mono); letter-spacing:.16em; text-transform:uppercase; }
+  h1 span { color:var(--accent); }
+  header p { margin:0; color:var(--dim); font-size:13px; }
+  a { color:var(--dim); }
+  .main { display:flex; flex-direction:column; gap:12px; min-width:0; }
+  .box { background:var(--panel); border:1px solid var(--edge); border-radius:12px; overflow:hidden; position:relative; }
+  canvas { display:block; width:100%; }
+  #stage { aspect-ratio:16/10; touch-action:none; cursor:crosshair; }
+  #net { height:250px; }
+  #chart { height:150px; }
+  @media (max-width:600px) { #stage { aspect-ratio:1/1; } #net { height:200px; } }
+  .tag { position:absolute; left:12px; top:9px; font:11px var(--mono); letter-spacing:.1em; text-transform:uppercase; color:var(--dim); pointer-events:none; }
+  .tag.right { left:auto; right:12px; }
+  .tag.bottom { top:auto; bottom:9px; color:var(--faint); right:12px; }
+  aside { background:var(--panel); border:1px solid var(--edge); border-radius:12px; padding:16px; align-self:start; display:flex; flex-direction:column; gap:16px; }
+  h2 { margin:0 0 8px; font:10.5px var(--mono); letter-spacing:.16em; text-transform:uppercase; color:var(--dim); }
+  .tabs { display:grid; grid-template-columns:1fr 1fr 1fr; border:1px solid var(--edge); border-radius:8px; overflow:hidden; }
+  .tabs button { background:none; border:0; color:var(--dim); padding:9px 4px; font:11px var(--mono); text-transform:uppercase; cursor:pointer; }
+  .tabs button+button { border-left:1px solid var(--edge); }
+  .tabs button.on { background:#f4b35022; color:var(--accent); }
+  .btns { display:grid; grid-template-columns:1fr 1fr; gap:7px; }
+  .btn, select { background:#111826; border:1px solid var(--edge); color:var(--ink); border-radius:8px; padding:8px 6px; font:11px var(--mono); cursor:pointer; }
+  select { width:100%; }
+  .btn.primary { background:#f4b35022; border-color:#f4b35066; color:var(--accent); }
+  .btn:disabled { opacity:.4; cursor:default; }
+  label { display:block; font:11px var(--mono); color:var(--dim); margin-bottom:4px; }
+  input[type=range] { width:100%; accent-color:var(--accent); }
+  .note { font-size:12.5px; line-height:1.5; color:var(--dim); margin:0; }
+  .note b { color:var(--ink); }
+  .stats { display:grid; grid-template-columns:1fr 1fr; gap:7px; }
+  .stat { border:1px solid var(--edge); border-radius:8px; padding:7px 9px; }
+  .stat small { display:block; font:9.5px var(--mono); letter-spacing:.12em; text-transform:uppercase; color:var(--faint); }
+  .stat span { font:15px var(--mono); font-variant-numeric:tabular-nums; }
+  .mode { display:none; flex-direction:column; gap:14px; }
+  .mode.on { display:flex; }
+  footer { grid-column:1/-1; font-size:12.5px; color:var(--faint); line-height:1.6; }
+</style>
+</head>
+<body>
+<div class="frame">
+  <header>
+    <h1><span>Two neurons</span> ride a bicycle</h1>
+    <p>After Matthew Cook, <i>It Takes Two Neurons To Ride a Bicycle</i>. One neuron decides how far to lean; the other pushes the handlebars to get there.</p>
+  </header>
+
+  <div class="main">
+    <div class="box">
+      <canvas id="stage"></canvas>
+      <div class="tag" id="status"></div>
+      <div class="tag bottom" id="hint"></div>
+    </div>
+    <div class="box"><canvas id="net"></canvas></div>
+    <div class="box"><canvas id="chart"></canvas></div>
+  </div>
+
+  <aside>
+    <div class="tabs" id="tabs">
+      <button data-m="ride" class="on">Ride</button>
+      <button data-m="evolve">Trial &amp; error</button>
+      <button data-m="watch">Watch &amp; copy</button>
+    </div>
+
+    <div class="mode on" id="m-ride">
+      <div><label for="brain">Who is steering</label>
+        <select id="brain">
+          <option value="hand">Two neurons, weights set by hand</option>
+          <option value="evolve" disabled>Learned by trial and error</option>
+          <option value="watch" disabled>Learned by watching</option>
+          <option value="you">You (← → push the handlebars)</option>
+          <option value="none">Nobody</option>
+        </select></div>
+      <div><label for="speed">Speed <span id="speedV"></span></label><input type="range" id="speed" min="3.5" max="7" step="0.1" value="4.5"></div>
+      <div><h2>Where to go</h2>
+        <div class="btns">
+          <button class="btn" data-course="eight">Figure eight</button>
+          <button class="btn" data-course="slalom">Slalom</button>
+          <button class="btn" data-course="write">Write “2N”</button>
+          <button class="btn" data-course="clear">Clear</button>
+        </div></div>
+      <div class="btns">
+        <button class="btn" id="shoveL">Shove left</button>
+        <button class="btn" id="shoveR">Shove right</button>
+        <button class="btn" id="view">Map view</button>
+        <button class="btn primary" id="reset">Stand it up</button>
+      </div>
+      <p class="note">Click the ground to set a goal. In map view, drag to draw a route. Watch the first move of a turn: to go left, the handlebars are pushed <b>right</b>, so the bike tips left.</p>
+    </div>
+
+    <div class="mode" id="m-evolve">
+      <div class="btns">
+        <button class="btn primary" id="evGo">Start learning</button>
+        <button class="btn" id="evFast">Fast forward: off</button>
+        <button class="btn" id="evNew">Forget, start over</button>
+        <button class="btn" id="evUse" disabled>Ride with these</button>
+      </div>
+      <div class="stats">
+        <div class="stat"><small>Generation</small><span id="evGen">0</span></div>
+        <div class="stat"><small>Practice rides</small><span id="evRides">0</span></div>
+        <div class="stat"><small>Crashes</small><span id="evCrash">0</span></div>
+        <div class="stat"><small>Best score</small><span id="evBest">–</span></div>
+      </div>
+      <p class="note">All three weights start at <b>zero</b>. 32 bikes try random variations of them on the same course. The best 7 set where the next 32 are drawn from. Nothing is told about physics, only <b>stay up</b> and <b>face the dashed direction</b>. They only practise at 4.5 m/s, so what they learn may not hold at other speeds.</p>
+      <p class="note">Some runs settle for riding straight. If the score stalls, start over with new luck.</p>
+    </div>
+
+    <div class="mode" id="m-watch">
+      <div class="btns">
+        <button class="btn primary" id="apGo">Start learning</button>
+        <button class="btn" id="apFast">Fast forward: off</button>
+        <button class="btn" id="apNew">Forget, start over</button>
+        <button class="btn" id="apUse" disabled>Ride with these</button>
+      </div>
+      <div class="stats">
+        <div class="stat"><small>Watched</small><span id="apT">0 s</span></div>
+        <div class="stat"><small>Torque error</small><span id="apE">–</span></div>
+      </div>
+      <p class="note">A teacher (the hand-set network) rides while random bumps jostle the handlebars. The student neurons guess each move, then adjust every synapse by the <b>delta rule</b>:</p>
+      <p class="note" style="font-family:var(--mono)">Δw = rate × (teacher − mine) × input</p>
+      <p class="note">Neuron 2 has three independent weights here. Watch it discover on its own that wanted lean and actual lean need <b>equal and opposite</b> weights.</p>
+    </div>
+  </aside>
+
+  <footer>
+    The bicycle is four rigid bodies (two wheels, frame with a rider fixed to it, front fork) with wheels that cannot skid, matching the published
+    Meijaard et&nbsp;al. (2007) benchmark. The paper sets its weights by hand and leaves learning as future work: both learning methods here are additions.
+    <a href="https://github.com/alexbaker0/2neurons">Code</a>.
+  </footer>
+</div>
+
+<script src="bike.js"></script>
+<script src="brain.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
